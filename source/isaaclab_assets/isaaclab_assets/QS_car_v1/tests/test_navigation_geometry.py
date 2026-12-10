@@ -55,6 +55,14 @@ class NavigationTests(unittest.TestCase):
         self.assertTrue(forward_options(item.witness[-1],item.obstacles,item.witness[0]).any())
         self.assertGreater(footprint_clearance(item.witness,item.obstacles,HANDOFF_MARGIN+SAMPLE_PAD).min(),0.)
 
+    def test_f02_reported_seed(self):
+        # Regression: the original coarse lattice rejected all 100 candidates.
+        item = make_layout("F02", 65000237)
+        self.assertFalse(forward_options(item.witness[0],item.obstacles,item.witness[0]).any())
+        self.assertTrue(forward_options(item.witness[-1],item.obstacles,item.witness[0]).any())
+        self.assertGreater(footprint_clearance(item.witness,item.obstacles,HANDOFF_MARGIN+SAMPLE_PAD).min(),0.)
+        self.assertLess(lookup(item.cost_field,item.witness[0]),COST_CAP)
+
 
 if __name__ == "__main__":
     unittest.main()
