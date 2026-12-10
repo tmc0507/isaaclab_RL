@@ -53,3 +53,15 @@ class QCarRecoveryPPORunnerCfg(QCarV1PPORunnerCfg):
 @configclass
 class QCarGeneralizedRecoveryPPORunnerCfg(QCarRecoveryPPORunnerCfg):
     experiment_name = "qcar_generalized_recovery"
+
+@configclass
+class QCarNavigationRecoveryPPORunnerCfg(QCarGeneralizedRecoveryPPORunnerCfg):
+    experiment_name = "qcar_navigation_recovery"
+    actor = RslRlMLPModelCfg(
+        hidden_dims=[256, 128, 64],
+        activation="elu",
+        obs_normalization=True,
+        distribution_cfg=RslRlMLPModelCfg.GaussianDistributionCfg(init_std=0.6),
+    )
+    critic = RslRlMLPModelCfg(hidden_dims=[256, 128, 64], activation="elu", obs_normalization=True)
+    algorithm = QCarV1PPORunnerCfg().algorithm.replace(entropy_coef=0.01)
