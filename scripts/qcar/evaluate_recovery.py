@@ -1,4 +1,4 @@
-"""Balanced, deterministic-policy evaluation for Isaac-QCar-Recovery-v1.
+"""Balanced, deterministic-policy evaluation for Isaac-QCar-Recovery-v1 and v2.
 
 Run from the IsaacLab root with ./isaaclab.sh -p scripts/qcar/evaluate_recovery.py.
 No training, reward modification, or checkpoint writes.
@@ -12,6 +12,7 @@ import math
 import traceback
 from collections import defaultdict
 from datetime import datetime
+from importlib.metadata import version
 from pathlib import Path
 from statistics import mean
 
@@ -146,7 +147,7 @@ def main():
         import torch
         import isaaclab_assets.QS_car_v1  # Explicit registration, including manually copied packages.
         from isaaclab_tasks.utils import load_cfg_from_registry
-        from isaaclab_rl.rsl_rl import RslRlVecEnvWrapper
+        from isaaclab_rl.rsl_rl import RslRlVecEnvWrapper, handle_deprecated_rsl_rl_cfg
         from rsl_rl.runners import OnPolicyRunner
         from isaaclab_assets.QS_car_v1.mixed.generalized_layouts import TYPES, HANDOFF_M
         from isaaclab_assets.QS_car_v1.mixed.layouts import TYPE_IDS
@@ -167,6 +168,12 @@ def main():
         cfg.sim.device = args.device or "cuda:0"
         agent.seed = args.seed
         agent.device = cfg.sim.device
+        # Match Isaac Lab train/play: migrate legacy model and policy fields
+        # before converting to the dictionary consumed by RSL-RL.
+        installed_version = version("rsl-rl-lib")
+        agent = handle_deprecated_rsl_rl_cfg(agent, installed_version)
+        metadata["rsl_rl_version"] = installed_version
+        print(f"[EVAL] RSL-RL {installed_version}: applied Isaac Lab config migration", flush=True)
         cfg.environment.enabled_types = types
         cfg.environment.split = args.split
         cfg.environment.layout_seed = args.layout_seed
@@ -241,6 +248,10 @@ def main():
                         raise RuntimeError("Missing qcar_completed terminal metrics; check task version.")
                     data = {k: cohort[k].detach().cpu().tolist() for k in
                             ("type", "flags", "time", "travel", "gear_changes", "clearance")}
+                    if v2:
+                        # Capture episode-level values before auto-reset clears the signals.
+                        for key in ("ever_navigable", "max_navigability"):
+                            data[key] = cohort[key].detach().cpu().tolist()
                     if any(len(v) != len(ids) for v in data.values()):
                         raise RuntimeError("Terminal cohort size differs from done slots.")
                     # Isaac Lab resets done indices in ascending order; the task's
@@ -257,6 +268,9 @@ def main():
                         counts[slot] += 1
                         outcome = classify(data["flags"][j])
                         best, clear, stopped, samples = diag[j]
+                        if v2:
+                            best = float(data["max_navigability"][j]) * HANDOFF_M
+                            clear = bool(data["ever_navigable"][j])
                         row = dict(
                             layout_id=layout_id, type_id=layout.type_id,
                             trial=counts[slot], witness_strategy=witness_strategy(layout.gears),
