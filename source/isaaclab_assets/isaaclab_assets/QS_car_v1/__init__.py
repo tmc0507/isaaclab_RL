@@ -85,3 +85,14 @@ gym.register(
 #   agent.device=cpu env.sim.use_fabric=false \
 #   env.safe_handoff.enabled=true \
 #   env.environment.split=eval env.environment.randomize_on_reset=true
+
+
+gym.register(
+    id="Isaac-QCar-Recovery-v1",
+    entry_point=f"{__name__}.mixed.generalized:QCarGeneralizedRecoveryEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.mixed.generalized:QCarGeneralizedRecoveryEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{__name__}.agents.rsl_rl_ppo_cfg:QCarGeneralizedRecoveryPPORunnerCfg",
+    },
+)
