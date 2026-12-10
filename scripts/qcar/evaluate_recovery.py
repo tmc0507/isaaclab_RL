@@ -47,6 +47,8 @@ def aggregate(rows, key):
                 if any(r["stationary_fraction"] is not None for r in timeouts) else None
             ),
         )
+        if "max_navigability_score" in items[0]:
+            record["mean_max_navigability_score"] = mean(r["max_navigability_score"] for r in items)
         result.append(record)
     return result
 
@@ -269,7 +271,6 @@ def main():
                         outcome = classify(data["flags"][j])
                         best, clear, stopped, samples = diag[j]
                         if v2:
-                            best = float(data["max_navigability"][j]) * HANDOFF_M
                             clear = bool(data["ever_navigable"][j])
                         row = dict(
                             layout_id=layout_id, type_id=layout.type_id,
@@ -280,6 +281,8 @@ def main():
                             max_forward_m=float(best), ever_clear=bool(clear),
                             stationary_fraction=float(stopped / samples) if samples else None,
                         )
+                        if v2:
+                            row["max_navigability_score"] = float(data["max_navigability"][j])
                         if any(isinstance(v, float) and not math.isfinite(v) for v in row.values()):
                             raise RuntimeError(f"Non-finite terminal metrics: {row}")
                         rows.append(row)
