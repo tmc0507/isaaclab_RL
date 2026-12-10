@@ -6,6 +6,10 @@ No hidden goal, required reverse distance or required heading change.
 The existing onboard footprint and swept observations are enabled (expected
 253 actor inputs with default five steering values; verify in runtime).
 The asymmetric critic retains the existing privileged geometry.
+V1 inherits QCarMeasuredRecoveryEnvCfg: measured encoder, IMU, LiDAR,
+and Ackermann drive response are reused without copying calibration constants.
+The legacy safe_handoff.enabled flag remains false because V1 implements its
+own waypoint-free handoff; the measured hardware classes remain active.
 
 The offline bounded best-first lattice search certifies sampled paths and
 rejects already-straight-clear starts. Search failure means UNKNOWN, not
@@ -20,8 +24,8 @@ Reward: signed change of ground-truth potential (70% straight free distance,
 step_dt compensation. Collision -100, success +100, existing safety, time,
 stall and out-of-region terms. No fixed heading or raw front reward.
 Success requires 1.2 m straight swept clearance, at least 0.08 m travel,
-fresh scans on three distinct scan sequences, low yaw rate and near-straight
-command. This is a local straight-handoff proxy, not proof of global escape.
+fresh scans on three distinct scan sequences, settled linear speed and yaw rate,
+and both actual steering and commanded steering within tolerance. This is a local straight-handoff proxy, not proof of global escape.
 Margins: 0.04 m plus 0.025 m sampling pad. Thresholds are experimental.
 
 ## Run from repository root
@@ -53,7 +57,9 @@ Play on a separate seed partition:
 ```
 
 Do not load V0 checkpoints into V1 (observation shape changed).
-Default domain is clean; use explicit domain overrides for noise experiments.
+Default domain inherits the measured profile (LiDAR dropout 1–5%, delay 1–5
+physics steps, measured IMU noise and bias). Do not override the measured
+actuator or sensor classes unintentionally.
 No Isaac Sim runtime test has been performed in the authoring environment.
 CPU test file is provided but not yet executed there.
 
