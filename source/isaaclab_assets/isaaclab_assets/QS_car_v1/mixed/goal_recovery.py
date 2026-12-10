@@ -189,3 +189,30 @@ class QCarGoalRecoveryEnvCfg(QCarNavigationRecoveryEnvCfg):
 
 class QCarGoalRecoveryEnv(QCarNavigationRecoveryEnv):
     build_layout_bank = staticmethod(goal_bank)
+
+    def __init__(self,cfg,**kwargs):
+        self._goal_markers=None
+        super().__init__(cfg,**kwargs)
+        # Visual-only marker, no collision and not a LiDAR target. No GUI
+        # objects are allocated in headless training/evaluation.
+        if self.sim.has_gui():
+            import isaaclab.sim as sim_utils
+            from isaaclab.markers import VisualizationMarkers, VisualizationMarkersCfg
+            self._goal_markers=VisualizationMarkers(VisualizationMarkersCfg(
+                prim_path="/Visuals/QCarRecoveryGoals",
+                markers={"goal":sim_utils.SphereCfg(radius=.06,
+                    visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(.1,.9,.2)))},
+            ))
+            self._draw_goals()
+
+    def _draw_goals(self):
+        if self._goal_markers is not None:
+            xyz=self.scene.env_origins.clone()
+            xyz[:,:2]+=self.catalog["goals"][self.layout_idx,0,:2]
+            xyz[:,2]+=.10
+            self._goal_markers.visualize(translations=xyz)
+
+    def step(self,action):
+        result=super().step(action)
+        self._draw_goals()
+        return result
