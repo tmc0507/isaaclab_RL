@@ -41,9 +41,10 @@ def goal_obstacles(type_id, rng):
         front = rng.uniform(.36,.58)
         rear = -rng.uniform(.36,.58)
         half = rng.uniform(.26,.55)
-        offset = rng.uniform(-.10,.10)
+        offset = rng.uniform(-.10,.10) if type_id=="D08" else rng.uniform(-.22,.22)
+        rear_half = half if type_id=="D08" else rng.uniform(.22,.48)
         return tuple(wall((front,-half),(front,half)) +
-                     wall((rear,offset-half),(rear,offset+half)))
+                     wall((rear,offset-rear_half),(rear,offset+rear_half)))
     return _obstacles(type_id,rng)
 
 
