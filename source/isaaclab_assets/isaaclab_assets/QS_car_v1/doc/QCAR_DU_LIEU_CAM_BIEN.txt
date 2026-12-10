@@ -1,0 +1,57 @@
+QCAR SENSOR DATA — THỐNG KÊ TỪ LOG CÓ SẴN
+
+Nguồn /home/nvidia trên QCar 192.168.2.29, chỉ đọc qua SFTP.
+Các số dưới đây là thống kê log lịch sử, không phải phép đo trực tiếp trong phiên này.
+Mọi khoảng [a b c] là p5 / p50 / p95.
+LiDAR angular_span = 360 độ trừ cung trống lớn nhất trong lô.
+Bin phân theo góc thân xe, bước 2 độ, chọn bin gần nhất theo modulo 180.
+valid_bins dùng quality >= 1 và 0.20 <= range <= 5.0 m.
+Range 0 xuất hiện trong CSV và có thể đi kèm quality > 0, nên cần lọc cả cự ly.
+
+LiDAR
+file                                       n_lô | dt_lô_ms p5/50/95     | điểm/lô        | góc phủ_deg            | bin có mẫu    | bin hợp lệ
+lidar_front_clear.csv                        71 | 39.374 47.944 63.064   | 160 192 256    | 314.250 354.062 356.000 | 115 139 153   | 86 109 122
+lidar_front_target.csv                       71 | 39.421 47.807 56.745   | 160 192 224    | 314.578 354.188 355.969 | 114 139 149   | 86 108 121
+lidar_left_target.csv                        71 | 39.311 47.801 57.253   | 160 192 224    | 314.953 354.516 356.328 | 112 132 144   | 88 105 117
+qcar_runs/angle_calibration.NAkVLk/lidar.csv 230 | 39.295 47.253 55.976   | 160 192 224    | 322.250 355.953 356.172 | 114 132 143   |102 119 131
+qcar_runs/slam_control.AZD46v/lidar.csv      428 | 39.272 47.240 50.020   | 160 192 192    | 319.031 354.094 355.984 | 115 136 151   | 90 112 128
+
+lidar_front_target.csv
+- 99.609% chênh góc thô giữa hai điểm liên tiếp sau wrap có dấu dương.
+- Trung vị bước góc thô liên tiếp 1.828125 độ.
+- Thống kê trên mô tả các lô SDK. Không suy ra tốc độ motor quét từ nhịp lô.
+
+Encoder và gyro
+file trong qcar_runs                      n_mẫu | dt_ms p5/50/95        | counts đầu -> cuối  | n mẫu cửa sổ tĩnh | mean gz    | std gz (rad/s)
+angle_calibration.NAkVLk/encoder_imu.csv    1179 | 9.992 10.113 10.236   | 556936 -> 556936    | 1179              | -0.010654  | 0.067099
+encoder_calibration.vq6nff/encoder_imu.csv  2957 |10.019 10.113 10.261   | 120873 -> 266123    | 702               | -0.00301   | 0.06614
+slam_control.AZD46v/encoder_imu.csv          746 |20.052 20.135 20.504   | -18 -> 141734       | 500               | -0.00361   | 0.06438
+
+Cửa sổ tĩnh ở hai file board là đoạn đầu có count không đổi.
+Cửa sổ teleop là 500 mẫu đầu, tương ứng bước hiệu chuẩn firmware.
+Chênh count đầu-cuối của encoder_calibration là +145250. Chưa có metadata cự ly trong file CSV để xác nhận với thước đo.
+
+IMU XYZ ở angle_calibration.NAkVLk/encoder_imu.csv, n=1179
+kênh      đơn vị | mean       | std        | median
+gx        rad/s  |  0.010597  | 0.083540   | 0.017044
+gy        rad/s  |  0.006057  | 0.055195   | 0.000000
+gz        rad/s  | -0.010654  | 0.067099   | 0.000000
+ax        m/s2   |  0.006263  | 0.147189   | 0.000000
+ay        m/s2   | -0.018601  | 0.266593   | 0.000000
+az        m/s2   |  9.759676  | 0.224406   | 9.749189
+
+Mẫu raw để đọc định dạng
+lidar_front_target.csv
+host_ns,scan_id,heading_rad,distance_m,quality
+4661594958792,0,0.0229074464324,3.778,15
+4661594958792,0,0.0239982772149,3.783,15
+
+qcar_runs/angle_calibration.NAkVLk/encoder_imu.csv
+host_ns,encoder_counts,gx_rad_s,gy_rad_s,gz_rad_s,ax_m_s2,ay_m_s2,az_m_s2
+7746479607834,556936,0.715857701013,0.034088461953,0.153398078789,-0.0478840332031,-0.00957680664062,9.80665
+7746489656141,556936,1.7385115596,0.0852211548825,0.068176923906,0.0670376464844,-0.0574608398438,9.71088193359
+
+qcar_runs/slam_control.AZD46v/encoder_imu.csv
+host_ns,encoder_counts,gz_rad_s,encoder_velocity_counts_s
+264055202264,-18,0.102265385859,0
+264075443884,-18,-0.170442309765,0

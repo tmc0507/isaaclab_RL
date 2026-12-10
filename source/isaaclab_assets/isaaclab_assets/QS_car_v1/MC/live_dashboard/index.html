@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QCar Recovery — Bảng điều khiển</title>
+<style>
+:root{color-scheme:dark;--bg:#09121b;--panel:#101d29;--edge:#243646;--text:#eef7fb;--muted:#9bb0be;--cyan:#63e5d1;--gold:#facb78;--blue:#83baff;--red:#ff9a9e;--mono:ui-monospace,SFMono-Regular,Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;font:15px/1.55 system-ui,sans-serif;background:radial-gradient(ellipse at 75% 0%,#152c38 0%,var(--bg) 47%);color:var(--text)}
+main{max-width:1500px;margin:auto;padding:30px clamp(16px,4vw,62px) 46px}header{display:flex;justify-content:space-between;align-items:center;gap:20px;margin:3px 0 26px}.id{display:flex;align-items:center;gap:16px}.logo{width:48px;height:48px;display:grid;place-items:center;border-radius:15px;background:#173d40;color:var(--cyan);font:700 22px var(--mono);border:1px solid #316261}
+h1,h2,p{margin:0}h1{font-size:clamp(22px,3vw,31px);letter-spacing:-.045em;line-height:1.2}header p,.muted{color:var(--muted)}h2{font-size:16px;letter-spacing:-.01em}
+.status,.tag{border:1px solid var(--edge);border-radius:99px;padding:6px 11px;font:12px var(--mono);white-space:nowrap;color:var(--muted)}.status.good{color:var(--cyan);border-color:#315950}.status.warn{color:var(--gold)}.status.bad{color:var(--red)}
+.summary{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:14px}.metric,.panel{background:var(--panel);border:1px solid var(--edge);border-radius:17px;min-width:0}.metric{padding:15px 18px}.metric span{display:block;font-size:12px;color:var(--muted)}.metric strong{font:600 clamp(18px,2.8vw,28px) var(--mono);letter-spacing:-.045em;white-space:nowrap;color:var(--cyan);display:block;margin:6px 0}.metric small{color:var(--muted);font-size:11px}
+.grid{display:grid;grid-template-columns:2fr 1fr;gap:14px;align-items:stretch}.panel{overflow:hidden}.panelHead{padding:15px 18px;border-bottom:1px solid var(--edge);display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap}.pad{padding:17px 18px}.radar{background:#0b1722;display:block;width:100%;height:clamp(280px,40vw,435px)}.legend{padding:10px 18px;color:var(--muted);font-size:12px;display:flex;flex-wrap:wrap;gap:18px}.dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px}.raw{background:var(--blue)}.processed{background:var(--cyan)}
+dl{margin:12px 0 15px;display:grid;grid-template-columns:1fr auto;gap:7px 10px}dt{color:var(--muted)}dd{margin:0;font:14px var(--mono);text-align:right}
+.buttons{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}button,input{font:inherit;border-radius:9px;padding:8px 12px;border:1px solid var(--edge)}button{background:#162939;color:var(--text);cursor:pointer;font-weight:650}button:hover:not(:disabled){filter:brightness(1.22)}button:disabled{opacity:.4;cursor:default}button:focus-visible,input:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}.primary{background:var(--cyan);color:#082523;border-color:transparent}.drive{color:#201609;background:var(--gold);border-color:transparent}.stop{color:var(--red);border-color:#754752;background:#31202c}.notice{border-left:2px solid var(--gold);padding-left:10px;font-size:12px;color:var(--gold);margin-top:14px;min-height:20px}.details{margin-top:14px}.tabs{display:flex;gap:5px;flex-wrap:wrap}.tabs button{font-size:12px;padding:5px 9px;background:transparent}.tabs button[aria-pressed=true]{color:var(--cyan);background:#164345;border-color:#295d5d}
+pre{margin:0;padding:15px 18px;background:#0b1722;color:#b1c7d8;font:12px/1.55 var(--mono);height:230px;overflow:auto}
+dialog{background:var(--panel);color:var(--text);border:1px solid var(--edge);border-radius:16px;max-width:min(440px,94vw);padding:22px}dialog::backdrop{background:#061018c9}dialog p{color:var(--muted);margin:10px 0}label{display:block;margin:7px 0}input{background:#0b1722;color:var(--text);width:100%}
+@media(max-width:880px){.grid{grid-template-columns:1fr}.summary{grid-template-columns:1fr 1fr}}@media(max-width:440px){header{align-items:flex-start;flex-direction:column;gap:9px}.id{gap:10px}.metric{padding:11px 12px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div class="id"><span class="logo" aria-hidden="true">Q</span><div><h1>QCar Recovery</h1><p>Cảm biến thực &amp; điều khiển Actor</p></div></div>
+  <span id="link" class="status" role="status">Đang kết nối</span>
+</header>
+<section class="summary" aria-label="Thông số trực tiếp">
+  <div class="metric"><span>Vận tốc encoder</span><strong id="speed">—</strong><small>m/s · telemetry đã lọc</small></div>
+  <div class="metric"><span>Tốc độ quay IMU</span><strong id="gyro">—</strong><small>rad/s · gyro Z đã trừ bias</small></div>
+  <div class="metric"><span>Góc xoay thân xe</span><strong id="yaw">—</strong><small>° · từ đầu phiên Actor</small></div>
+  <div class="metric"><span>Độ phủ LiDAR</span><strong id="coverage">—</strong><small id="scanMeta">ô có phản hồi / 180</small></div>
+</section>
+<div class="grid">
+  <section class="panel">
+    <div class="panelHead"><h2>LiDAR 360°</h2><div class="tabs"><span class="tag" id="batch">SDK —</span><button id="lite" aria-pressed="false">Mạng yếu</button></div></div>
+    <canvas class="radar" id="radar" aria-label="LiDAR thô và các ô Actor nhìn từ trên xuống"></canvas>
+    <div class="legend"><span><i class="dot raw"></i>Điểm SDK thô</span><span><i class="dot processed"></i>180 ô đầu vào Actor</span><span>0° hướng trước · vòng ngoài 5 m</span></div>
+  </section>
+  <section class="panel" aria-label="Điều khiển Actor">
+    <div class="panelHead"><h2>Phiên Actor</h2><span id="mode" class="tag">Quan sát</span></div>
+    <div class="pad">
+      <dl>
+        <dt>Vận tốc Actor</dt><dd id="actorV">—</dd>
+        <dt>Góc lái ảo Actor</dt><dd id="actorSteer">—</dd>
+        <dt>Vận tốc đã gửi</dt><dd id="sentV">—</dd>
+        <dt>Yaw-rate đã gửi</dt><dd id="sentW">—</dd>
+        <dt>Góc lệnh servo</dt><dd id="servo">—</dd>
+        <dt>Thời gian còn lại</dt><dd id="timer">—</dd>
+      </dl>
+      <div class="buttons">
+        <button class="primary" id="shadow" disabled>Chạy thử Actor</button>
+        <button class="drive" id="drive" disabled>Chạy trên xe</button>
+        <button class="stop" id="stop" disabled>Dừng</button>
+      </div>
+      <p class="notice" id="notice" role="status">Đang chờ dữ liệu Jetson.</p>
+    </div>
+  </section>
+</div>
+<section class="panel details">
+  <div class="panelHead">
+    <h2>Dữ liệu đầu vào</h2>
+    <div class="tabs" aria-label="Loại dữ liệu">
+      <button data-view="observation" aria-pressed="true">Actor · 189</button>
+      <button data-view="raw_board" aria-pressed="false">Encoder + IMU thô</button>
+      <button data-view="lidar" aria-pressed="false">LiDAR thô</button>
+      <button id="download" disabled>Tải JSON</button>
+    </div>
+  </div>
+  <pre id="payload">Đang chờ dữ liệu cảm biến.</pre>
+</section>
+</main>
+<dialog id="arm"><form method="dialog" id="armForm">
+  <h2>Chạy Actor trên xe</h2>
+  <p>Đặt xe đứng yên trong khu vực trống. Phiên thử tối đa 20 giây ở 0,10 m/s. Giữ tab này mở và sẵn sàng bấm Dừng.</p>
+  <label for="pin">PIN điều khiển QCar</label>
+  <input type="password" id="pin" required minlength="6" maxlength="64" autocomplete="off">
+  <div class="buttons"><button class="drive" type="submit">Bắt đầu</button><button type="button" id="cancel">Hủy</button></div>
+</form></dialog>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), deg=180/Math.PI;
+let state=null, csrf='', session=null, activeView='observation', message='', pulsePending=false;
+let stream, openedAt=0, lastFrame=0, lastScan, nextDetail=0, drawPending=false, lite=false, slowSince=0;
+let pullController, connectionId=0;
+const arrivals=[];
+const labels={monitor:'Quan sát',shadow:'Chạy thử',drive:'Điều khiển xe'};
+const reasons={active:'Actor đang xử lý dữ liệu.',ready:'Cảm biến đã sẵn sàng.',waiting_sensors:'Đang chờ cảm biến mới.',stopped:'Phiên đã dừng.',trial_finished:'Đã hết 20 giây thử xe.',browser_disconnected:'Đã mất tín hiệu từ trình duyệt.',stale_or_incomplete_sensors:'Cảm biến cũ hoặc LiDAR thiếu dữ liệu. Xe đã ngừng nhận lệnh.',board_restarted:'Driver board đã khởi động lại.',gateway_stop_failed_lease_expiring:'Gateway hết hạn điều khiển sau khi mất lệnh.',sensor_or_gateway_error:'Lỗi cảm biến hoặc kết nối tới gateway.'};
+const fmt=(v,u='',n=3)=>Number.isFinite(v)?v.toFixed(n)+u:'—';
+function renderRadar(s){
+  const c=$('radar'), size=c.getBoundingClientRect(), d=window.devicePixelRatio||1;
+  if(c.width!==Math.round(size.width*d)||c.height!==Math.round(size.height*d)){c.width=Math.round(size.width*d);c.height=Math.round(size.height*d);}
+  const g=c.getContext('2d');g.setTransform(d,0,0,d,0,0);g.clearRect(0,0,size.width,size.height);
+  const x=size.width/2,y=size.height/2,r=Math.min(x,y)-29;
+  if(r<=0)return;
+  g.font='10px monospace';g.strokeStyle='#233847';g.fillStyle='#92a7b4';g.textBaseline='middle';
+  for(let i=1;i<=5;i++){g.beginPath();g.arc(x,y,r*i/5,0,7);g.stroke();g.fillText(i+' m',x+r*i/5+4,y-8);}
+  for(let i=0;i<12;i++){const a=i*Math.PI/6;g.beginPath();g.moveTo(x,y);g.lineTo(x-r*Math.sin(a),y-r*Math.cos(a));g.stroke();}
+  g.textAlign='center';g.fillText('TRƯỚC',x,y-r-13);g.fillText('SAU',x,y+r+13);g.textAlign='start';
+  function point(angle,dist,rad){if(!(dist>0&&dist<=5))return;g.moveTo(x-r*dist/5*Math.sin(angle)+rad,y-r*dist/5*Math.cos(angle));g.arc(x-r*dist/5*Math.sin(angle),y-r*dist/5*Math.cos(angle),rad,0,7);}
+  g.fillStyle='#83baff9c';g.beginPath();(s.lidar.points||[]).forEach(([a,d])=>point(s.front_zero-a,d,1.6));g.fill();
+  g.fillStyle='#63e5d1';g.beginPath();s.scan_m.forEach((d,i)=>point(i*Math.PI/90,d,2.15));g.fill();
+  g.fillStyle='#113e44';g.fillRect(x-9,y-15,18,30);g.strokeStyle='#63e5d1';g.strokeRect(x-9,y-15,18,30);
+  g.beginPath();g.moveTo(x,y-19);g.lineTo(x-4,y-12);g.lineTo(x+4,y-12);g.fillStyle='#63e5d1';g.fill();
+}
+function renderPayload(){
+  if(!state)return;
+  let s=state;
+  if(activeView==='observation'){
+    const v=s.observation;
+    $('payload').textContent=v.length?JSON.stringify({
+      lidar_normalized_ranges:v.slice(0,180).map(x=>+x.toFixed(3)),
+      velocity_mps:v[180],gyro_z_rad_s:v[181],yaw_sin:v[182],yaw_cos:v[183],
+      steering_command_rad:v[184],previous_action:v.slice(185,187),scan_ready:v[187],scan_age_s:v[188]
+    },null,2):'Đang chờ frame Actor hợp lệ.';
+  }else if(activeView==='raw_board'){
+    $('payload').textContent=JSON.stringify({native_telemetry:s.board,raw_hil:s.raw_board,raw_hil_age_s:s.raw_board_age},null,2);
+  }else{
+    const points=s.lidar.points||[];
+    $('payload').textContent=JSON.stringify({host_ns:s.lidar.host_ns,scan_id:s.lidar.scan_id,count:s.lidar.point_count},null,2)+
+      (s.lite?'\nChế độ mạng yếu tạm ẩn điểm SDK thô. Dùng Tải JSON để lấy đầy đủ.':
+        '\nheading_rad,distance_m,quality\n'+points.map(p=>p.join(',')).join('\n'));
+  }
+}
+function render(s){
+  const valid=s.observation.length===189;
+  $('link').textContent=valid?'Cảm biến trực tiếp · '+arrivals.length+' Hz':'Đang chờ cảm biến';$('link').className='status '+(valid?'good':'warn');
+  $('speed').textContent=fmt(s.board.vx);$('gyro').textContent=fmt(s.board.gz);$('yaw').textContent=fmt(s.relative_yaw,'°',1);
+  $('coverage').textContent=s.scan_m.length?s.valid_bins+' / 180':'—';
+  $('scanMeta').textContent='Tuổi scan '+fmt(Number.isFinite(s.scan_age)?1000*s.scan_age:null,' ms',0);
+  $('batch').textContent='SDK '+(s.lidar.scan_id??'—')+' · '+s.lidar.point_count+' điểm';
+  $('actorV').textContent=fmt(s.action?.linear_velocity_mps,' m/s');
+  $('actorSteer').textContent=fmt(s.action?s.action.steering_angle_rad*deg:null,'°',1);
+  $('sentV').textContent=fmt(s.sent?.vx,' m/s');$('sentW').textContent=fmt(s.sent?.wz,' rad/s');
+  $('servo').textContent=fmt(Number.isFinite(s.board.servo_cmd_rad)?s.board.servo_cmd_rad*deg:null,'°',1);
+  $('timer').textContent=fmt(s.seconds_left,' s',1);
+  $('mode').textContent=labels[s.mode]||s.mode;
+  $('shadow').disabled=!valid||s.mode!=='monitor';
+  $('drive').disabled=!s.allow_drive||!valid||s.mode!=='monitor';
+  $('stop').disabled=s.mode==='monitor';$('download').disabled=!state;
+  $('notice').textContent=message||(s.mode==='shadow'?'Đang dự đoán lệnh Actor với dữ liệu thật.':reasons[s.reason]||s.reason);
+  if(!message&&s.mode==='monitor'&&!s.allow_drive&&valid&&['ready','waiting_sensors'].includes(s.reason))$('notice').textContent='Chạy thử Actor khả dụng. Máy chủ đang ở chế độ quan sát.';
+  const scanKey=s.lidar.host_ns+':'+s.lite;
+  if(lastScan!==scanKey){lastScan=scanKey;renderRadar(s);}
+  const now=performance.now();
+  if(now>=nextDetail){nextDetail=now+500;renderPayload();}
+}
+async function post(path,data={},keepalive=false){
+  const r=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-QCar-CSRF':csrf},body:JSON.stringify(data),keepalive});
+  const body=await r.json();if(!r.ok)throw new Error(body.error);return body;
+}
+function markStale(){
+  $('link').textContent='Kết nối chậm';$('link').className='status bad';
+  $('shadow').disabled=true;$('drive').disabled=true;
+}
+function packedView(packed){
+  const bytes=Uint8Array.from(atob(packed),c=>c.charCodeAt(0));
+  return new DataView(bytes.buffer);
+}
+function unpackPoints(packed){
+  const view=packedView(packed), points=[];
+  for(let i=0;i+5<view.byteLength;i+=6)
+    points.push([view.getInt16(i,true)/1000,view.getInt16(i+2,true)/1000,view.getUint16(i+4,true)]);
+  return points;
+}
+function unpackScan(packed){
+  const view=packedView(packed), scan=[];
+  for(let i=0;i+1<view.byteLength;i+=2)scan.push(view.getUint16(i,true)/1000);
+  return scan;
+}
+function accept(s,viewMode){
+  s.lite=viewMode;
+  const sameScan=state&&s.lidar.host_ns===state.lidar.host_ns;
+  s.lidar.points=sameScan&&state.lite===viewMode?state.lidar.points:unpackPoints(s.lidar.points_milli);
+  s.scan_m=sameScan?state.scan_m:unpackScan(s.scan_mm);
+  s.observation=s.vehicle_observation.length?s.scan_m.map(d=>d/5).concat(s.vehicle_observation):[];
+  state=s;csrf=s.csrf;lastFrame=performance.now();arrivals.push(lastFrame);
+  while(arrivals[0]<lastFrame-1000)arrivals.shift();
+  if(!drawPending){
+    drawPending=true;
+    requestAnimationFrame(()=>{drawPending=false;render(state);});
+  }
+}
+async function pullLatest(id){
+  if(id!==connectionId)return;
+  if(document.hidden){setTimeout(()=>pullLatest(id),500);return;}
+  const began=performance.now();
+  const controller=new AbortController();pullController=controller;
+  const timeout=setTimeout(()=>controller.abort(),3500);
+  try{
+    const response=await fetch('/api/latest',{cache:'no-store',signal:controller.signal});
+    if(!response.ok)throw new Error();
+    const frame=await response.json();
+    if(id===connectionId)accept(frame,true);
+  }catch(_){if(id===connectionId)markStale();}
+  finally{
+    clearTimeout(timeout);
+    if(id===connectionId)setTimeout(()=>pullLatest(id),Math.max(0,began+200-performance.now()));
+  }
+}
+function connect(){
+  if(stream){stream.close();stream=null;}
+  if(pullController)pullController.abort();
+  const id=++connectionId;
+  openedAt=performance.now();
+  slowSince=0;
+  $('lite').setAttribute('aria-pressed',lite);
+  if(lite){pullLatest(id);return;}
+  stream=new EventSource('/api/events');
+  stream.onmessage=event=>{if(id===connectionId)accept(JSON.parse(event.data),false);};
+  stream.onerror=markStale;
+}
+async function start(mode,pin){
+  if(document.visibilityState!=='visible')return;
+  try{message='';const r=await post(mode,pin?{pin}:{});session=r.session;if(document.hidden)await halt();}
+  catch(e){message=e.message;$('notice').textContent=message;}
+}
+async function halt(){
+  session=null;
+  try{message='';await post('stop',{},true);}
+  catch(e){message=e.message;$('notice').textContent=message;}
+}
+$('shadow').onclick=()=>start('shadow');
+$('drive').onclick=()=>$('arm').showModal();
+$('stop').onclick=halt;
+$('lite').onclick=()=>{lite=!lite;connect();};
+$('cancel').onclick=()=>$('arm').close();
+$('armForm').onsubmit=e=>{e.preventDefault();const pin=$('pin').value;$('pin').value='';$('arm').close();start('drive',pin);};
+document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{activeView=b.dataset.view;document.querySelectorAll('[data-view]').forEach(x=>x.setAttribute('aria-pressed',x===b));renderPayload();});
+$('download').onclick=async()=>{
+  try{
+    const response=await fetch('/api/state',{cache:'no-store'});
+    if(!response.ok)throw new Error();
+    const {csrf,...data}=await response.json();
+    const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+    const a=document.createElement('a');a.href=url;a.download='qcar-sensors.json';a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }catch(_){message='Chưa tải được dữ liệu đầy đủ.';$('notice').textContent=message;}
+};
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&session)halt();});
+window.addEventListener('pagehide',()=>{if(session)halt();});
+window.addEventListener('resize',()=>{if(state)renderRadar(state);});
+setInterval(()=>{
+  const now=performance.now();
+  if(document.hidden)return;
+  while(arrivals[0]<now-1000)arrivals.shift();
+  if(now-lastFrame>1000)markStale();
+  if(!lite&&now-openedAt>2000&&arrivals.length<4){if(!slowSince)slowSince=now;}else slowSince=0;
+  if(!lite&&(now-Math.max(lastFrame,openedAt)>2000||(slowSince&&now-slowSince>1800))){lite=true;connect();}
+},300);
+setInterval(async()=>{if(!session||document.hidden||pulsePending||performance.now()-lastFrame>650)return;
+  pulsePending=true;try{await post('heartbeat',{session});}catch(_){session=null;}finally{pulsePending=false;}
+},150);
+connect();
+</script>
+</body>
+</html>
