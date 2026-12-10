@@ -8,14 +8,14 @@ from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.utils import configclass
 
 from ..mdp.task_state import task_signals
-from .domain import DomainCfg
 from .env import EnvironmentCfg, PerceptionCfg
 from .generalized_layouts import HANDOFF_M, HANDOFF_MARGIN, SAMPLE_PAD, TYPES, procedural_bank
 from .layouts import BODY, BODY_TOP, BOUNDS, REAR_X
+from .measured import QCarMeasuredRecoveryEnvCfg
 from .perception import candidate_poses
 from .recovery import (
     RecoveryTaskSignals, RecoveryTerminationsCfg, RecoveryRewardsCfg,
-    QCarRecoveryEnv, QCarRecoveryEnvCfg, _fresh_lidar, _sweep_sat,
+    QCarRecoveryEnv, SafeHandoffCfg, _fresh_lidar, _sweep_sat,
 )
 
 
@@ -28,6 +28,9 @@ class GeneralizedSignals(RecoveryTaskSignals):
         self.phi = torch.zeros_like(self.travel)
         self.progress = torch.zeros_like(self.travel)
         self.initialized = torch.zeros_like(self.collision)
+        self.steering_joint_ids, _ = env.scene["robot"].find_joints(
+            env.cfg.actions.ackermann.steering_joint_names, preserve_order=True
+        )
 
     def reset(self, env_ids=None):
         ids = slice(None) if env_ids is None else env_ids
@@ -100,9 +103,12 @@ class GeneralizedSignals(RecoveryTaskSignals):
         self.exit_corridor_clear = distance[:, 0] >= HANDOFF_M - 1e-5
         allowed = ~(self.collision | self.out_of_region)
         handoff = allowed & self.exit_corridor_clear & self.fresh & (self.travel >= 0.08)
-        handoff &= speed >= -0.04
-        handoff &= robot.root_link_ang_vel_b[:, 2].abs() <= 0.30
-        handoff &= action.processed_actions[:, 1].abs() <= handoff_max_steering_rad
+        # Preserve the measured V0 settled handoff contract, without its
+        # mandatory reverse distance, slot or hidden exit heading.
+        handoff &= robot.root_link_lin_vel_b[:, :2].norm(dim=-1) <= handoff_speed_mps
+        handoff &= robot.root_link_ang_vel_b[:, 2].abs() <= env.cfg.safe_handoff.max_yaw_rate_rad_s
+        actual_steering = robot.joint_pos[:, self.steering_joint_ids].abs().amax(dim=-1)
+        handoff &= torch.maximum(actual_steering, action.processed_actions[:, 1].abs()) <= handoff_max_steering_rad
         self._handoff_steps.copy_(torch.where(handoff, self._handoff_steps + new_scan.long(), 0))
         self.success.copy_(handoff & (self._handoff_steps >= handoff_steps))
         return self.collision
@@ -128,7 +134,7 @@ class GeneralizedTerminationsCfg(RecoveryTerminationsCfg):
 
 
 @configclass
-class QCarGeneralizedRecoveryEnvCfg(QCarRecoveryEnvCfg):
+class QCarGeneralizedRecoveryEnvCfg(QCarMeasuredRecoveryEnvCfg):
     rewards: GeneralizedRewardsCfg = GeneralizedRewardsCfg()
     terminations: GeneralizedTerminationsCfg = GeneralizedTerminationsCfg()
     environment: EnvironmentCfg = EnvironmentCfg(
@@ -138,7 +144,9 @@ class QCarGeneralizedRecoveryEnvCfg(QCarRecoveryEnvCfg):
     perception: PerceptionCfg = PerceptionCfg(
         footprint_aware=True, swept_footprint=True, horizon_m=0.90, samples=37,
     )
-    domain: DomainCfg = DomainCfg()
+    # Disable only the legacy task logic; inherit the measured hardware profile,
+    # including its sensor classes, motor response, noise and delivery delay.
+    safe_handoff: SafeHandoffCfg = SafeHandoffCfg(enabled=False)
 
 
 class QCarGeneralizedRecoveryEnv(QCarRecoveryEnv):
