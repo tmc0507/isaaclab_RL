@@ -1,4 +1,4 @@
-"""Balanced, deterministic-policy evaluation for Isaac-QCar-Recovery-v1, v2 and v3.
+"""Balanced, deterministic-policy evaluation for Isaac-QCar-Recovery-v1 through v4.
 
 Run from the IsaacLab root with ./isaaclab.sh -p scripts/qcar/evaluate_recovery.py.
 No training, reward modification, or checkpoint writes.
@@ -49,6 +49,10 @@ def aggregate(rows, key):
         )
         if "max_navigability_score" in items[0]:
             record["mean_max_navigability_score"] = mean(r["max_navigability_score"] for r in items)
+        if "final_waypoint_error_deg" in items[0]:
+            record["mean_final_waypoint_error_deg"] = mean(r["final_waypoint_error_deg"] for r in items)
+            record["mean_success_waypoint_error_deg"] = mean(r["final_waypoint_error_deg"] for r in successes) if successes else None
+            record["success_aligned_45_rate"] = mean(r["final_waypoint_error_deg"] <= 45. for r in successes) if successes else None
         result.append(record)
     return result
 
@@ -105,7 +109,7 @@ def main():
     from isaaclab.app import AppLauncher
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--task", choices=("Isaac-QCar-Recovery-v1", "Isaac-QCar-Recovery-v2", "Isaac-QCar-Recovery-v3"), default="Isaac-QCar-Recovery-v1")
+    parser.add_argument("--task", choices=("Isaac-QCar-Recovery-v1", "Isaac-QCar-Recovery-v2", "Isaac-QCar-Recovery-v3", "Isaac-QCar-Recovery-v4"), default="Isaac-QCar-Recovery-v1")
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--num_envs", type=int, default=32)
     parser.add_argument("--split", choices=("train", "eval"), default="eval")
@@ -115,6 +119,7 @@ def main():
     parser.add_argument("--seed", type=int, default=7103, help="Simulation RNG seed.")
     parser.add_argument("--layout-seed", type=int, default=42, help="Bank RNG seed.")
     parser.add_argument("--output", type=Path, default=None, help="New output directory.")
+    parser.add_argument("--coarse-cost", action="store_true", help="V4 only: disable fine local cost for ablation.")
     AppLauncher.add_app_launcher_args(parser)
     args = parser.parse_args()
     if min(args.num_envs, args.variants, args.episodes_per_layout) < 1:
@@ -141,7 +146,7 @@ def main():
             "Witness strategy describes one feasible path, not a proven required maneuver.",
             "Clearance is the V1 SAT separation proxy, not exact Euclidean distance.",
             "Stationary fraction uses nonterminal samples with planar speed below 0.03 m/s.",
-            "Ever clear uses the task-specific local handoff geometry: straight in V1, useful two-arc forward continuation in V2; goal-conditioned continuation in V3.",
+            "Ever clear uses the task-specific local handoff geometry: straight in V1, useful two-arc forward continuation in V2; goal-conditioned continuation in V3/V4.",
             "Success is local handoff, not global navigation success.",
             "Repeated trials of a layout are not independent geometry samples.",
         ],
@@ -158,7 +163,8 @@ def main():
         from isaaclab_assets.QS_car_v1.mixed.layouts import TYPE_IDS
         from isaaclab_assets.QS_car_v1.mdp.task_state import task_signals
 
-        v3 = args.task.endswith("-v3")
+        v4 = args.task.endswith("-v4")
+        v3 = v4 or args.task.endswith("-v3")
         v2 = v3 or args.task.endswith("-v2")
         if v2:
             from isaaclab_assets.QS_car_v1.mixed.navigation_layouts import TYPES, HORIZON
@@ -169,6 +175,11 @@ def main():
         task = metadata["task"]
         cfg = load_cfg_from_registry(task, "env_cfg_entry_point")
         agent = load_cfg_from_registry(task, "rsl_rl_cfg_entry_point")
+        if args.coarse_cost and not v4:
+            raise ValueError("--coarse-cost is only supported for V4")
+        if v4:
+            cfg.local_cost_enabled = not args.coarse_cost
+            metadata["local_cost_enabled"] = cfg.local_cost_enabled
         cfg.scene.num_envs = min(args.num_envs, len(types) * args.variants)
         cfg.seed = args.seed
         cfg.sim.device = args.device or "cuda:0"
@@ -259,6 +270,8 @@ def main():
                         # Capture episode-level values before auto-reset clears the signals.
                         for key in ("ever_navigable", "max_navigability"):
                             data[key] = cohort[key].detach().cpu().tolist()
+                    if v4:
+                        data["final_waypoint_error_deg"] = cohort["final_waypoint_error_deg"].detach().cpu().tolist()
                     if any(len(v) != len(ids) for v in data.values()):
                         raise RuntimeError("Terminal cohort size differs from done slots.")
                     # Isaac Lab resets done indices in ascending order; the task's
@@ -297,6 +310,8 @@ def main():
                                        initial_goal_distance_m=math.hypot(gx-sx,gy-sy),
                                        initial_goal_bearing_deg=math.degrees(bearing),
                                        goal_sector=("front" if abs(bearing)<math.pi/4 else "rear" if abs(bearing)>3*math.pi/4 else "left" if bearing>0 else "right"))
+                        if v4:
+                            row["final_waypoint_error_deg"] = float(data["final_waypoint_error_deg"][j])
                         if any(isinstance(v, float) and not math.isfinite(v) for v in row.values()):
                             raise RuntimeError(f"Non-finite terminal metrics: {row}")
                         rows.append(row)
