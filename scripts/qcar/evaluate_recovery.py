@@ -1,4 +1,4 @@
-"""Balanced, deterministic-policy evaluation for Isaac-QCar-Recovery-v1 and v2.
+"""Balanced, deterministic-policy evaluation for Isaac-QCar-Recovery-v1, v2 and v3.
 
 Run from the IsaacLab root with ./isaaclab.sh -p scripts/qcar/evaluate_recovery.py.
 No training, reward modification, or checkpoint writes.
@@ -71,6 +71,9 @@ def write_reports(output, rows, metadata, complete):
         "overall": overall[0] if overall else None,
         "by_type": by_type, "by_layout": by_layout, "by_witness_strategy": by_strategy,
     }
+    if rows and "goal_sector" in rows[0]:
+        report["by_goal_sector"] = aggregate(rows, "goal_sector")
+        write_csv(output / "by_goal_sector.csv", report["by_goal_sector"])
     write_csv(output / "episodes.csv", rows)
     write_csv(output / "by_type.csv", by_type)
     write_csv(output / "by_layout.csv", by_layout)
@@ -102,7 +105,7 @@ def main():
     from isaaclab.app import AppLauncher
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--task", choices=("Isaac-QCar-Recovery-v1", "Isaac-QCar-Recovery-v2"), default="Isaac-QCar-Recovery-v1")
+    parser.add_argument("--task", choices=("Isaac-QCar-Recovery-v1", "Isaac-QCar-Recovery-v2", "Isaac-QCar-Recovery-v3"), default="Isaac-QCar-Recovery-v1")
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--num_envs", type=int, default=32)
     parser.add_argument("--split", choices=("train", "eval"), default="eval")
@@ -138,7 +141,7 @@ def main():
             "Witness strategy describes one feasible path, not a proven required maneuver.",
             "Clearance is the V1 SAT separation proxy, not exact Euclidean distance.",
             "Stationary fraction uses nonterminal samples with planar speed below 0.03 m/s.",
-            "Ever clear uses the task-specific local handoff geometry: straight in V1, useful two-arc forward continuation in V2.",
+            "Ever clear uses the task-specific local handoff geometry: straight in V1, useful two-arc forward continuation in V2; goal-conditioned continuation in V3.",
             "Success is local handoff, not global navigation success.",
             "Repeated trials of a layout are not independent geometry samples.",
         ],
@@ -155,7 +158,8 @@ def main():
         from isaaclab_assets.QS_car_v1.mixed.layouts import TYPE_IDS
         from isaaclab_assets.QS_car_v1.mdp.task_state import task_signals
 
-        v2 = args.task.endswith("-v2")
+        v3 = args.task.endswith("-v3")
+        v2 = v3 or args.task.endswith("-v2")
         if v2:
             from isaaclab_assets.QS_car_v1.mixed.navigation_layouts import TYPES, HORIZON
             HANDOFF_M = HORIZON
@@ -200,6 +204,7 @@ def main():
         metadata["layout_manifest"] = [
             {"layout_id": i, "type_id": l.type_id, "witness_gears": list(l.gears),
              "witness_strategy": witness_strategy(l.gears), "start_pose": l.witness[0].tolist(),
+             "goal_map_xy": list(l.goals[0][:2]) if v3 else None,
              "obstacles": [{"position": list(o.position), "size": list(o.size),
                             "yaw": o.yaw, "cylinder": o.cylinder} for o in l.obstacles]}
             for i, l in enumerate(layouts)
@@ -283,6 +288,15 @@ def main():
                         )
                         if v2:
                             row["max_navigability_score"] = float(data["max_navigability"][j])
+                        if v3:
+                            gx,gy = layout.goals[0][:2]
+                            sx,sy,syaw = layout.witness[0]
+                            bearing = math.atan2(gy-sy,gx-sx)-syaw
+                            bearing = math.atan2(math.sin(bearing),math.cos(bearing))
+                            row.update(goal_x_m=float(gx),goal_y_m=float(gy),
+                                       initial_goal_distance_m=math.hypot(gx-sx,gy-sy),
+                                       initial_goal_bearing_deg=math.degrees(bearing),
+                                       goal_sector=("front" if abs(bearing)<math.pi/4 else "rear" if abs(bearing)>3*math.pi/4 else "left" if bearing>0 else "right"))
                         if any(isinstance(v, float) and not math.isfinite(v) for v in row.values()):
                             raise RuntimeError(f"Non-finite terminal metrics: {row}")
                         rows.append(row)
