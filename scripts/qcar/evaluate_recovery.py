@@ -9,6 +9,7 @@ import argparse
 import csv
 import json
 import math
+import traceback
 from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
@@ -98,6 +99,7 @@ def main():
     from isaaclab.app import AppLauncher
 
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--task", choices=("Isaac-QCar-Recovery-v1", "Isaac-QCar-Recovery-v2"), default="Isaac-QCar-Recovery-v1")
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--num_envs", type=int, default=32)
     parser.add_argument("--split", choices=("train", "eval"), default="eval")
@@ -124,7 +126,7 @@ def main():
     env = None
     rows = []
     metadata = {
-        "task": "Isaac-QCar-Recovery-v1", "checkpoint": str(checkpoint),
+        "task": args.task, "checkpoint": str(checkpoint),
         "split": args.split, "seed": args.seed, "layout_seed": args.layout_seed,
         "variants_per_type": args.variants, "episodes_per_layout": args.episodes_per_layout,
         "deterministic_policy": True, "sampling": "balanced_fixed_layout_batches",
@@ -133,8 +135,8 @@ def main():
             "Witness strategy describes one feasible path, not a proven required maneuver.",
             "Clearance is the V1 SAT separation proxy, not exact Euclidean distance.",
             "Stationary fraction uses nonterminal samples with planar speed below 0.03 m/s.",
-            "Ever clear means the V1 ground-truth straight corridor reached 1.2 m at a sampled step.",
-            "Success is the existing local V1 handoff, not global navigation success.",
+            "Ever clear uses the task-specific local handoff geometry: straight in V1, useful two-arc forward continuation in V2.",
+            "Success is local handoff, not global navigation success.",
             "Repeated trials of a layout are not independent geometry samples.",
         ],
     }
@@ -150,6 +152,10 @@ def main():
         from isaaclab_assets.QS_car_v1.mixed.layouts import TYPE_IDS
         from isaaclab_assets.QS_car_v1.mdp.task_state import task_signals
 
+        v2 = args.task.endswith("-v2")
+        if v2:
+            from isaaclab_assets.QS_car_v1.mixed.navigation_layouts import TYPES, HORIZON
+            HANDOFF_M = HORIZON
         types = tuple(dict.fromkeys(args.types or TYPES))
         if not set(types).issubset(TYPES):
             raise ValueError(f"Unsupported types: {set(types) - set(TYPES)}; choose from {TYPES}")
@@ -222,7 +228,7 @@ def main():
                     # just-evaluated physics step even for a terminal slot.
                     forward = signals.actual_traversable * HANDOFF_M
                     max_forward = torch.maximum(max_forward, forward)
-                    ever_clear |= forward >= HANDOFF_M - 1e-5
+                    ever_clear |= signals.exit_corridor_clear if v2 else forward >= HANDOFF_M - 1e-5
                     # Robot state has already reset in done slots, so exclude those samples.
                     speed = raw.scene["robot"].data.root_link_lin_vel_b[:, :2].norm(dim=-1)
                     stationary += ((speed < 0.03) & ~done).float()
@@ -280,6 +286,9 @@ def main():
             print(f'{r["type_id"]:5} {r["episodes"]:4} {r["success_rate"]:10.1%} '
                   f'{r["collision_rate"]:11.1%} {r["timeout_rate"]:9.1%}')
         print(f"[EVAL] Reports: {output}", flush=True)
+    except BaseException:
+        metadata["error"] = traceback.format_exc()
+        raise
     finally:
         try:
             if not complete:
