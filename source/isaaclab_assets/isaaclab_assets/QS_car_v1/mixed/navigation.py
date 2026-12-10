@@ -5,6 +5,7 @@ and termination. The actor retains the measured onboard observation interface.
 """
 import math
 
+import numpy as np
 import torch
 import warp as wp
 
@@ -28,11 +29,11 @@ class NavigationSignals(GeneralizedSignals):
     def __init__(self, cfg, env):
         super().__init__(cfg, env)
         self.field = torch.as_tensor(
-            __import__("numpy").stack([layout.cost_field for layout in env.layouts]),
+            np.stack([layout.cost_field for layout in env.layouts]),
             device=env.device, dtype=torch.float32)
         self.templates = torch.as_tensor(forward_templates(), device=env.device)
         self.template_curves = torch.as_tensor(
-            __import__("numpy").array([(a,b) for a in CURVES for b in CURVES]),
+            np.array([(a,b) for a in CURVES for b in CURVES]),
             device=env.device, dtype=torch.float32)
         self.distance = torch.linspace(0., HORIZON, self.templates.shape[1], device=env.device)
         self.cost = torch.zeros_like(self.travel)
@@ -101,7 +102,8 @@ class NavigationSignals(GeneralizedSignals):
         self.travel.add_(rear_delta.norm(dim=-1))
         self.reverse.add_((-(rear_delta * direction).sum(dim=-1)).clamp_min(0.))
         gear = torch.where(speed.abs() > 0.06, speed.sign(), self.previous_gear)
-        changed = (gear != self.previous_gear) & (self.previous_gear != 0)\n        self.changes.add_(changed)
+        changed = (gear != self.previous_gear) & (self.previous_gear != 0)
+        self.changes.add_(changed)
         self.previous_gear.copy_(gear)
         self.previous_xy.copy_(xy)
         self.previous_yaw.copy_(yaw)
@@ -209,6 +211,13 @@ class QCarNavigationRecoveryEnvCfg(QCarGeneralizedRecoveryEnvCfg):
     perception: PerceptionCfg = PerceptionCfg(
         footprint_aware=True, swept_footprint=True, horizon_m=.90, samples=37,
     )
+
+    def __post_init__(self):
+        super().__post_init__()
+        # Short onboard-only history for delayed scans and motor reversal.
+        # This is not a persistent occupancy map.
+        self.observations.policy.history_length = 4
+        self.observations.policy.flatten_history_dim = True
 
 
 class QCarNavigationRecoveryEnv(QCarGeneralizedRecoveryEnv):
