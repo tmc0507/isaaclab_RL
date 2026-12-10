@@ -106,3 +106,13 @@ gym.register(
         "rsl_rl_cfg_entry_point": f"{__name__}.agents.rsl_rl_ppo_cfg:QCarNavigationRecoveryPPORunnerCfg",
     },
 )
+
+gym.register(
+    id="Isaac-QCar-Recovery-v3",
+    entry_point=f"{__name__}.mixed.goal_recovery:QCarGoalRecoveryEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.mixed.goal_recovery:QCarGoalRecoveryEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{__name__}.agents.rsl_rl_ppo_cfg:QCarGoalRecoveryPPORunnerCfg",
+    },
+)
