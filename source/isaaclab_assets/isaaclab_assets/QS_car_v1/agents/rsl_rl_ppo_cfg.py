@@ -65,3 +65,8 @@ class QCarNavigationRecoveryPPORunnerCfg(QCarGeneralizedRecoveryPPORunnerCfg):
     )
     critic = RslRlMLPModelCfg(hidden_dims=[256, 128, 64], activation="elu", obs_normalization=True)
     algorithm = QCarV1PPORunnerCfg().algorithm.replace(entropy_coef=0.01)
+
+
+@configclass
+class QCarGoalRecoveryPPORunnerCfg(QCarNavigationRecoveryPPORunnerCfg):
+    experiment_name = "qcar_goal_recovery"
