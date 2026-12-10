@@ -3,6 +3,7 @@
 The lattice is a shaping heuristic, NOT a collision certificate. Exact
 continuous sampled witnesses and the runtime swept footprint check are separate.
 """
+from collections import Counter
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from heapq import heappop, heappush
@@ -113,7 +114,7 @@ def graph_offsets():
     return result
 
 
-def build_cost_field(obstacles, spawn):
+def build_cost_field(obstacles, spawn, witness=None):
     """Reverse Dijkstra over a quantized SE(2) graph, from many forward exits.
 
     Grid snapping and a bounded local domain make this approximate. No
@@ -153,7 +154,7 @@ def build_cost_field(obstacles, spawn):
                 nxt[..., h] |= valid[..., h] & shifted(reach & ~near_spawn, dx, dy, target_h)
         reach = nxt
     goals = np.flatnonzero(reach.ravel())
-    if not len(goals):
+    if not len(goals) and witness is None:
         return np.full(free.shape, COST_CAP, dtype=np.float32)
     src, dst = [], []
     for _, offsets, valid in edges:
@@ -165,48 +166,83 @@ def build_cost_field(obstacles, spawn):
     graph = coo_matrix((np.full(len(src), STEP), (dst, src)),
                        shape=(free.size, free.size)).tocsr()
     graph.data[:] = STEP  # duplicate quantized edges are not extra distance
-    cost = dijkstra(graph, directed=True, indices=goals, min_only=True)
+    if witness is None:
+        cost = dijkstra(graph, directed=True, indices=goals, min_only=True)
+    else:
+        # A verified continuous witness can cross a narrow gap missed by the
+        # snapped lattice. Seed its sampled poses with remaining path length.
+        # This repairs the shaping heuristic, not the collision checker.
+        length = np.linalg.norm(np.diff(witness[:, :2], axis=0), axis=1)
+        remaining = np.r_[np.cumsum(length[::-1])[::-1], 0.]
+        anchors = {int(i): 0. for i in goals}
+        for pose, value in zip(witness, remaining):
+            i, j, k = grid_index(pose)
+            if 0 <= i < SIDE and 0 <= j < SIDE:
+                index = np.ravel_multi_index((i,j,k), free.shape)
+                anchors[index] = min(anchors.get(index, COST_CAP), float(value))
+        # Add a virtual source to the reverse graph with weighted seed edges.
+        # Explicit zero weights are valid in SciPy sparse graphs.
+        g = graph.tocoo()
+        indices = np.array(list(anchors), dtype=np.int64)
+        augmented = coo_matrix(
+            (np.r_[g.data, list(anchors.values())],
+             (np.r_[g.row, np.full(len(indices), free.size)], np.r_[g.col, indices])),
+            shape=(free.size+1, free.size+1)).tocsr()
+        cost = dijkstra(augmented, directed=True, indices=free.size)[:-1]
     return np.minimum(cost, COST_CAP).reshape(free.shape).astype(np.float32)
 
 
-@lru_cache(maxsize=1)
-def recovery_primitives():
-    actions = [(g, k) for g in (1, -1) for k in CURVES]
-    return actions, np.stack([local_path(g*STEP, k) for g,k in actions])
+@lru_cache(maxsize=2)
+def recovery_primitives(short=False):
+    # A 0.30 m minimum stroke is too long for a car blocked at both ends.
+    # Pad shorter paths by repeating their endpoint for batched SAT checks.
+    lengths = (0.10, 0.20, STEP) if short else (STEP,)
+    actions = [(g, k, d) for g in (1, -1) for d in lengths for k in CURVES]
+    paths = [local_path(g*d, k) for g,k,d in actions]
+    n = max(map(len, paths))
+    padded = np.stack([np.concatenate((p, np.repeat(p[-1:], n-len(p), axis=0))) for p in paths])
+    return actions, padded, tuple(map(len, paths))
 
 
-def search_witness(start, obstacles, field, max_nodes=600):
-    """Bounded continuous-pose search guided by the approximate cost field."""
-    actions, paths = recovery_primitives()
+def search_witness(start, obstacles, field, max_nodes=600, short=False):
+    """Continuous-pose search; the coarse cost is guidance, not a veto."""
+    actions, paths, counts = recovery_primitives(short)
+
+    def key(pose, gear):
+        if not short:
+            return (*grid_index(pose), gear)
+        x,y,yaw = pose
+        return (round(x/.05), round(y/.05),
+                round((yaw % (2*pi))/(pi/36)) % 72, gear)
+
     nodes = [(np.asarray(start), 0., -1, -1, 0)]
-    best = {(*grid_index(start), 0): 0.}
+    best = {key(start, 0): 0.}
     queue = [(lookup(field, start), 0)]
     for _ in range(max_nodes):
         if not queue:
             break
         _, i = heappop(queue)
         pose, cost, parent, _, gear = nodes[i]
-        if cost > best.get((*grid_index(pose), gear), np.inf) + 1e-8:
+        if cost > best.get(key(pose, gear), np.inf) + 1e-8:
             continue
-        # The exact handoff test, not the graph, certifies a sampled witness.
         if parent >= 0 and forward_options(pose, obstacles, start).any():
             chain, gears = [], []
             while nodes[i][2] >= 0:
                 _, _, prev, action, g = nodes[i]
-                chain.append(world_paths(paths[action], nodes[prev][0])[1:])
+                chain.append(world_paths(paths[action,:counts[action]], nodes[prev][0])[1:])
                 gears.append(g)
                 i = prev
             return np.concatenate((np.asarray(start)[None], *reversed(chain))), tuple(reversed(gears))
         world = world_paths(paths, pose)
         valid = clear_paths(world, obstacles, HANDOFF_MARGIN).all(axis=-1)
         for a in np.flatnonzero(valid):
-            g, _ = actions[a]
+            g, _, d = actions[a]
             endpoint = world[a,-1]
-            value = cost + STEP + (0.08 if gear and g != gear else 0.)
-            key = (*grid_index(endpoint), g)
-            if value >= best.get(key, np.inf):
+            value = cost + d + (0.08 if gear and g != gear else 0.)
+            k = key(endpoint, g)
+            if value >= best.get(k, np.inf):
                 continue
-            best[key] = value
+            best[k] = value
             nodes.append((endpoint, value, i, int(a), g))
             heappush(queue, (value + lookup(field, endpoint), len(nodes)-1))
     return None
@@ -214,6 +250,7 @@ def search_witness(start, obstacles, field, max_nodes=600):
 
 def make_layout(type_id, seed, attempts=100):
     rng = Random(seed)
+    rejected = Counter()
     for _ in range(attempts):
         obstacles = _obstacles(type_id, rng)
         start = np.array((rng.uniform(-.08,.08), rng.uniform(-.08,.08), rng.uniform(-.30,.30)))
@@ -221,23 +258,31 @@ def make_layout(type_id, seed, attempts=100):
         item = transform(item, rng.uniform(-pi,pi), rng.choice((-1,1)))
         start, obstacles = item.witness[0], item.obstacles
         if footprint_clearance(start[None], obstacles, HANDOFF_MARGIN+SAMPLE_PAD)[0] <= 0:
+            rejected['spawn_clearance'] += 1
             continue
         if forward_options(start, obstacles, start).any():
+            rejected['already_forward'] += 1
             continue  # Already navigable under the exact local proxy.
         field = build_cost_field(obstacles, start)
         initial_cost = lookup(field, start)
         if initial_cost <= 1e-5:
-            continue  # Also reject easy cases under the more flexible graph proxy.
-        if initial_cost >= COST_CAP:
-            continue  # Unknown graph route, not a proof of infeasibility.
-        result = search_witness(start, obstacles, field)
+            rejected['lattice_forward'] += 1
+            continue  # Conservative filter for already navigable cases.
+        # COST_CAP is unknown. Do not discard tight layouts solely because
+        # a 12 cm lattice cannot resolve their initial maneuver.
+        result = None if initial_cost >= COST_CAP else search_witness(start, obstacles, field)
         if result is None:
+            result = search_witness(start, obstacles, field, max_nodes=900, short=True)
+        if result is None:
+            rejected['witness_unknown'] += 1
             continue
         path, gears = result
+        if initial_cost >= COST_CAP or any(lookup(field, p) >= COST_CAP for p in path):
+            field = build_cost_field(obstacles, start, witness=path)
         kind = MULTIPOINT if len(set(gears)) > 1 else (DIRECT if gears[0] > 0 else REPOSITION)
         return replace(item, witness=path, gears=gears, goals=(tuple(path[-1]),),
                        feasibility=kind, cost_field=field)
-    raise ValueError(f"V2: no certified layout for {type_id}, seed={seed}; reduce bank size or inspect generator")
+    raise ValueError(f"V2: no certified layout for {type_id}, seed={seed}; rejected={dict(rejected)}")
 
 
 @lru_cache(maxsize=4)
