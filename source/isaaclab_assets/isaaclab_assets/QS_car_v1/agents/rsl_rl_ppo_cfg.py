@@ -70,3 +70,8 @@ class QCarNavigationRecoveryPPORunnerCfg(QCarGeneralizedRecoveryPPORunnerCfg):
 @configclass
 class QCarGoalRecoveryPPORunnerCfg(QCarNavigationRecoveryPPORunnerCfg):
     experiment_name = "qcar_goal_recovery"
+
+
+@configclass
+class QCarReorientationPPORunnerCfg(QCarGoalRecoveryPPORunnerCfg):
+    experiment_name = "qcar_waypoint_recovery"
