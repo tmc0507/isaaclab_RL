@@ -1,0 +1,151 @@
+"""V4: waypoint reorientation plus short-stroke recovery shaping.
+
+Waypoint is a direction command, not an arrival target. V3 handoff, measured
+hardware, actor observations, action limits and layout bank are unchanged.
+"""
+import math
+
+import numpy as np
+import torch
+
+from isaaclab.managers import RewardTermCfg as RewTerm
+from isaaclab.utils import configclass
+
+from ..mdp.task_state import task_signals
+from .goal_recovery import (
+    GoalRecoverySignals, GoalRewardsCfg, GoalTerminationsCfg,
+    QCarGoalRecoveryEnvCfg, QCarGoalRecoveryEnv,
+)
+from .navigation_layouts import COST_CAP
+from .reorientation_cost import (
+    LOCAL_GRID, LOCAL_HALF, LOCAL_SIDE, LOCAL_YAW_BINS,
+    LOCAL_RADIUS, BLEND_WIDTH, build_local_cost,
+)
+
+
+def waypoint_alignment(xy, yaw, goal):
+    delta = goal-xy
+    bearing = torch.atan2(delta[:,1],delta[:,0])-yaw
+    # Bearing is undefined at the waypoint. No arrival bonus is intended.
+    cosine = torch.where(delta.norm(dim=-1)>.05,bearing.cos(),0.)
+    return cosine.clamp(-1.,1.)
+
+
+def heading_potential(cosine, navigability):
+    # A nonzero floor gives a direction signal while trapped. A signed
+    # difference of this potential, not a per-step alignment bonus, is used.
+    return (.35+.65*navigability.clamp(0.,1.))*(1.+cosine)
+
+
+class ReorientationSignals(GoalRecoverySignals):
+    metric_prefix = "WaypointRecovery"
+
+    def __init__(self,cfg,env):
+        super().__init__(cfg,env)
+        self.waypoint_phi = torch.zeros_like(self.travel)
+        self.waypoint_delta = torch.zeros_like(self.travel)
+        self.waypoint_cos = torch.zeros_like(self.travel)
+        self.local_field = None
+        if env.cfg.local_cost_enabled:
+            print(f"[QCar V4] Building fine local cost for {len(env.layouts)} layouts",flush=True)
+            fields=[]
+            for i,layout in enumerate(env.layouts):
+                fields.append(build_local_cost(layout))
+                if (i+1)%16==0 or i+1==len(env.layouts):
+                    print(f"[QCar V4] Fine cost {i+1}/{len(env.layouts)}",flush=True)
+            self.local_field = torch.as_tensor(np.stack(fields),device=env.device,dtype=torch.float32)
+
+    def reset(self,env_ids=None):
+        ids = slice(None) if env_ids is None else env_ids
+        env = self._env
+        completed = ((self.success[ids] | self.collision[ids] | self.out_of_region[ids]
+                      | env.termination_manager.time_outs[ids])
+                     & (env.common_step_counter > self._episode_start_step[ids]))
+        angle = self.waypoint_cos[ids].clamp(-1.,1.).acos()*180./math.pi
+        success_angle = angle[completed & self.success[ids]].clone()
+        terminal_angle = angle[completed].clone()
+        super().reset(env_ids)
+        env.extras["qcar_completed"]["final_waypoint_error_deg"] = terminal_angle
+        env.extras["log"][f"{self.metric_prefix}/final_waypoint_error_deg"] = terminal_angle
+        if success_angle.numel():
+            env.extras["log"][f"{self.metric_prefix}/success_waypoint_error_deg"] = success_angle
+            env.extras["log"][f"{self.metric_prefix}/success_aligned_45_rate"] = (success_angle<=45.).float()
+        for tensor in (self.waypoint_phi,self.waypoint_delta,self.waypoint_cos):
+            tensor[ids]=0.
+
+    def _cost_at(self,xy,yaw):
+        coarse = super()._cost_at(xy,yaw)
+        if self.local_field is None:
+            return coarse
+        offset = xy-self._env.catalog["start"][self._env.layout_idx,:2]
+        x,y = (offset/LOCAL_GRID+LOCAL_HALF).unbind(dim=-1)
+        z = yaw.remainder(2*math.pi)*LOCAL_YAW_BINS/(2*math.pi)
+        i,j,k = x.floor().long(),y.floor().long(),z.floor().long()
+        fx,fy,fz = x-i,y-j,z-k
+        total = torch.zeros_like(coarse)
+        support = torch.zeros_like(coarse)
+        for dx in (0,1):
+            for dy in (0,1):
+                for dz in (0,1):
+                    ix,iy = i+dx,j+dy
+                    inside = (ix>=0)&(ix<LOCAL_SIDE)&(iy>=0)&(iy<LOCAL_SIDE)
+                    c = self.local_field[self._env.layout_idx,ix.clamp(0,LOCAL_SIDE-1),
+                                         iy.clamp(0,LOCAL_SIDE-1),(k+dz)%LOCAL_YAW_BINS]
+                    valid = inside & (c<COST_CAP)
+                    w = (fx if dx else 1-fx)*(fy if dy else 1-fy)*(fz if dz else 1-fz)
+                    w = w*valid.float()
+                    total += w*c
+                    support += w
+        fine = total/support.clamp_min(1e-6)
+        blend = ((LOCAL_RADIUS-offset.abs().amax(dim=-1))/BLEND_WIDTH).clamp(0.,1.)
+        blend *= support.clamp(0.,1.)
+        return torch.lerp(coarse,fine,blend).clamp(0.,COST_CAP)
+
+    def __call__(self,env,heading_tolerance_rad,required_clearance_m,
+                 max_scan_age_s,handoff_speed_mps,handoff_max_steering_rad,handoff_steps):
+        ready = self.initialized.clone()
+        result = super().__call__(env,heading_tolerance_rad,required_clearance_m,
+                                  max_scan_age_s,handoff_speed_mps,handoff_max_steering_rad,handoff_steps)
+        robot = env.scene["robot"].data
+        xy = robot.root_link_pos_w[:,:2]-env.scene.env_origins[:,:2]
+        goal = env.catalog["goals"][env.layout_idx,0,:2]
+        cosine = waypoint_alignment(xy,robot.heading_w,goal)
+        potential = heading_potential(cosine,self.phi)
+        allowed = ~(self.collision | self.out_of_region)
+        self.waypoint_delta.copy_(torch.where(ready & allowed,potential-self.waypoint_phi,0.))
+        self.waypoint_phi.copy_(potential)
+        self.waypoint_cos.copy_(cosine)
+        return result
+
+
+def waypoint_heading_progress(env):
+    return task_signals(env).waypoint_delta/env.step_dt
+
+
+def waypoint_alignment_bonus(env):
+    # One terminal bonus, never a reward for waiting or approaching the point.
+    signals = task_signals(env)
+    return signals.success.float()*signals.waypoint_cos.clamp_min(0.)/env.step_dt
+
+
+@configclass
+class ReorientationRewardsCfg(GoalRewardsCfg):
+    waypoint_heading_progress = RewTerm(func=waypoint_heading_progress,weight=5.)
+    waypoint_alignment_bonus = RewTerm(func=waypoint_alignment_bonus,weight=10.)
+
+
+@configclass
+class ReorientationTerminationsCfg(GoalTerminationsCfg):
+    collision = GoalTerminationsCfg().collision.replace(func=ReorientationSignals)
+
+
+@configclass
+class QCarReorientationEnvCfg(QCarGoalRecoveryEnvCfg):
+    rewards: ReorientationRewardsCfg = ReorientationRewardsCfg()
+    terminations: ReorientationTerminationsCfg = ReorientationTerminationsCfg()
+    # Disable to isolate the heading reward on exactly the same V3 layouts.
+    local_cost_enabled: bool = True
+
+
+class QCarReorientationEnv(QCarGoalRecoveryEnv):
+    pass
