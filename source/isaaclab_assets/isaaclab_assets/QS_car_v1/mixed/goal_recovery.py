@@ -4,9 +4,11 @@ import numpy as np
 import torch
 import warp as wp
 
-from isaaclab.managers import ObservationTermCfg as ObsTerm
+from isaaclab.managers import ObservationTermCfg as ObsTerm, RewardTermCfg as RewTerm
 from isaaclab.utils import configclass
 from .env import EnvironmentCfg
+from ..mdp.task_state import task_signals
+from .goal_progress import ProgressMonitor
 from .recovery import RecoveryPolicyCfg, RecoveryObservationsCfg, RecoveryTerminationsCfg, _fresh_lidar, _sweep_sat
 from .navigation import NavigationSignals, NavigationRewardsCfg, QCarNavigationRecoveryEnvCfg, QCarNavigationRecoveryEnv
 from .goal_layouts import goal_bank, GOAL_TOL, FORWARD_CAP
@@ -36,6 +38,14 @@ class GoalRecoverySignals(NavigationSignals):
         super().__init__(cfg,env)
         self.forward_field=torch.as_tensor(np.stack([l.forward_field for l in env.layouts]),
                                            device=env.device,dtype=torch.float32)
+        self.monitor = ProgressMonitor(env.num_envs, env.step_dt, env.device)
+        self.motion_rate = torch.zeros_like(self.travel)
+
+    def reset(self, env_ids=None):
+        ids = slice(None) if env_ids is None else env_ids
+        super().reset(env_ids)
+        self.monitor.reset(ids)
+        self.motion_rate[ids] = 0.
 
     def _forward_at(self,poses):
         i=(poses[...,0]/GRID).round().long()+HALF
@@ -137,6 +147,8 @@ class GoalRecoverySignals(NavigationSignals):
                                           (self.cost-cost)/COST_CAP, 0.))
         self.nav_delta.copy_(torch.where(self.initialized & allowed, score-self.phi, 0.))
         self.switch_event.copy_((changed & (self.cost_delta <= 0.)).float())
+        self.monitor.step(xy, yaw, self.travel, cost, score, allowed & self.fresh, self.exit_corridor_clear)
+        self.motion_rate.copy_(torch.where(allowed, rear_delta.norm(dim=-1) / env.step_dt, 0.))
         self.cost.copy_(cost)
         self.phi.copy_(score)
         self.initialized.fill_(True)
@@ -163,11 +175,32 @@ class GoalObservationsCfg(RecoveryObservationsCfg):
     policy: GoalPolicyCfg = GoalPolicyCfg()
 
 
+def no_progress_penalty(env):
+    return task_signals(env).monitor.stall
+
+
+def pose_revisit_penalty(env):
+    return task_signals(env).monitor.loop
+
+
+def motion_effort(env):
+    return task_signals(env).motion_rate
+
+
 @configclass
 class GoalRewardsCfg(NavigationRewardsCfg):
-    # Gear changes are necessary in tight spaces. Signed cost progress and
-    # existing time/collision penalties remain; no reward for reversing itself.
+    # Initial tuning values, not empirically optimized. Reward useful progress
+    # in either gear; do not reward speed or penalize necessary gear switches.
+    recovery_cost_progress = NavigationRewardsCfg().recovery_cost_progress.replace(weight=60.)
+    navigability_progress = NavigationRewardsCfg().navigability_progress.replace(weight=8.)
+    stalled_penalty = None
     gear_switch_penalty = None
+    no_progress_penalty = RewTerm(func=no_progress_penalty, weight=-1.)
+    pose_revisit_penalty = RewTerm(func=pose_revisit_penalty, weight=-1.5)
+    motion_effort = RewTerm(func=motion_effort, weight=-.5)
+    time_penalty = NavigationRewardsCfg().time_penalty.replace(weight=.35)
+    collision_penalty = NavigationRewardsCfg().collision_penalty.replace(weight=-150.)
+    success_reward = NavigationRewardsCfg().success_reward.replace(weight=120.)
 
 
 @configclass
