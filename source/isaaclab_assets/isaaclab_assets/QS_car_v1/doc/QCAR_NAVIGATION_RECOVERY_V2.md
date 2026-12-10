@@ -110,3 +110,18 @@ Implementation and CPU test source added; not executed on Isaac Sim or the
 user's machine. CPU tests and all-family generation must pass before training.
 Persistent mapping, imitation learning, exact external planner integration,
 held-out-family benchmarks and hardware validation remain future work.
+
+
+## F02 generator correction
+
+Reported seed 65000237 failed all 100 candidates in the original generator.
+A CPU reproduction found 51 spawn-clearance failures, 21 already-forward
+cases, 3 lattice-forward cases and 25 capped lattice costs. A capped cost
+is now treated as unknown rather than a rejection. The continuous witness
+search falls back to 0.10/0.20/0.30 m strokes, 0.05 m position and 5 degree
+heading keys, with a bounded 900-node budget. When the lattice misses the
+verified witness, its sampled poses seed the approximate cost field with
+remaining path length. The runtime handoff and footprint margin are unchanged.
+A CPU reproduction of the geometry/search found a valid witness on candidate
+9. The complete repository regression and Isaac Sim smoke test still need
+to run locally. A failed bank now reports rejection counts.
