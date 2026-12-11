@@ -48,3 +48,8 @@ class QCarMixedPPORunnerCfg(QCarV1PPORunnerCfg):
 class QCarRecoveryPPORunnerCfg(QCarV1PPORunnerCfg):
     experiment_name = "qcar_recovery"
     save_interval = 20
+
+
+@configclass
+class QCarGeneralizedRecoveryPPORunnerCfg(QCarRecoveryPPORunnerCfg):
+    experiment_name = "qcar_generalized_recovery"
