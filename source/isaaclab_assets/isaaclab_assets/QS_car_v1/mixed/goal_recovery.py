@@ -55,6 +55,10 @@ class GoalRecoverySignals(NavigationSignals):
         value=self.forward_field[self._env.layout_idx[:,None],i.clamp(0,SIDE-1),j.clamp(0,SIDE-1),k]
         return torch.where(valid,value,FORWARD_CAP)
 
+    def _handoff_geometry(self, xy, yaw, goal, straight_m, score, allowed, speed, action):
+        # V3 retains its original behavior. V4.2 overrides this hook.
+        return score, self.exit_corridor_clear
+
     def __call__(self, env, heading_tolerance_rad, required_clearance_m,
                  max_scan_age_s, handoff_speed_mps, handoff_max_steering_rad, handoff_steps):
         env.extras.pop("log", None)
@@ -147,7 +151,11 @@ class GoalRecoverySignals(NavigationSignals):
                                           (self.cost-cost)/COST_CAP, 0.))
         self.nav_delta.copy_(torch.where(self.initialized & allowed, score-self.phi, 0.))
         self.switch_event.copy_((changed & (self.cost_delta <= 0.)).float())
-        self.monitor.step(xy, yaw, self.travel, cost, score, allowed & self.fresh, self.exit_corridor_clear)
+        # Template 0 is the straight-straight path (CURVES[0] == 0).
+        # Its contiguous collision-free prefix is already computed by the SAT sweep.
+        monitor_score, qualified = self._handoff_geometry(
+            xy, yaw, goal, distance[:, 0], score, allowed, speed, action)
+        self.monitor.step(xy, yaw, self.travel, cost, monitor_score, allowed & self.fresh, qualified)
         self.motion_rate.copy_(torch.where(allowed, rear_delta.norm(dim=-1) / env.step_dt, 0.))
         self.cost.copy_(cost)
         self.phi.copy_(score)
@@ -155,7 +163,7 @@ class GoalRecoverySignals(NavigationSignals):
         self.stationary.copy_(torch.where(speed.abs() < .03, self.stationary+env.step_dt, 0.))
 
         # Settled measured handoff, not a mandatory turn or reverse maneuver.
-        handoff = allowed & self.exit_corridor_clear & self.fresh
+        handoff = allowed & qualified & self.fresh
         handoff &= robot.root_link_lin_vel_b[:,:2].norm(dim=-1) <= handoff_speed_mps
         handoff &= robot.root_link_ang_vel_b[:,2].abs() <= env.cfg.safe_handoff.max_yaw_rate_rad_s
         steering = robot.joint_pos[:,self.steering_joint_ids].abs().amax(dim=-1)
