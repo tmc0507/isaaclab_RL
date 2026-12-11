@@ -53,6 +53,11 @@ def aggregate(rows, key):
             record["mean_final_waypoint_error_deg"] = mean(r["final_waypoint_error_deg"] for r in items)
             record["mean_success_waypoint_error_deg"] = mean(r["final_waypoint_error_deg"] for r in successes) if successes else None
             record["success_aligned_45_rate"] = mean(r["final_waypoint_error_deg"] <= 45. for r in successes) if successes else None
+        if "final_front_clearance_m" in items[0]:
+            record["mean_final_front_clearance_m"] = mean(r["final_front_clearance_m"] for r in items)
+            record["mean_success_front_clearance_m"] = mean(r["final_front_clearance_m"] for r in successes) if successes else None
+            record["ever_aligned_rate"] = mean(r["ever_aligned"] for r in items)
+            record["qualified_success_rate"] = sum(r["final_waypoint_error_deg"] <= 45.001 and r["final_front_clearance_m"] >= .60-1e-5 for r in successes) / n
         result.append(record)
     return result
 
@@ -212,6 +217,8 @@ def main():
             measured_action_class=type(raw.action_manager.get_term("ackermann")).__name__,
             measured_lidar_class=type(raw.scene["lidar"]).__name__,
         )
+        if v4 and hasattr(signals, "front_clearance_m"):
+            metadata.update(local_revision="V4.2", handoff_heading_deg=45., handoff_front_m=.60)
         metadata["layout_manifest"] = [
             {"layout_id": i, "type_id": l.type_id, "witness_gears": list(l.gears),
              "witness_strategy": witness_strategy(l.gears), "start_pose": l.witness[0].tolist(),
@@ -272,6 +279,9 @@ def main():
                             data[key] = cohort[key].detach().cpu().tolist()
                     if v4:
                         data["final_waypoint_error_deg"] = cohort["final_waypoint_error_deg"].detach().cpu().tolist()
+                        for key in ("final_front_clearance_m", "ever_aligned"):
+                            if key in cohort:
+                                data[key] = cohort[key].detach().cpu().tolist()
                     if any(len(v) != len(ids) for v in data.values()):
                         raise RuntimeError("Terminal cohort size differs from done slots.")
                     # Isaac Lab resets done indices in ascending order; the task's
@@ -312,6 +322,9 @@ def main():
                                        goal_sector=("front" if abs(bearing)<math.pi/4 else "rear" if abs(bearing)>3*math.pi/4 else "left" if bearing>0 else "right"))
                         if v4:
                             row["final_waypoint_error_deg"] = float(data["final_waypoint_error_deg"][j])
+                            if "final_front_clearance_m" in data:
+                                row["final_front_clearance_m"] = float(data["final_front_clearance_m"][j])
+                                row["ever_aligned"] = bool(data["ever_aligned"][j])
                         if any(isinstance(v, float) and not math.isfinite(v) for v in row.values()):
                             raise RuntimeError(f"Non-finite terminal metrics: {row}")
                         rows.append(row)
